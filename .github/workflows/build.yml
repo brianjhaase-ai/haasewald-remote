@@ -1,0 +1,50 @@
+name: Build and release
+
+# Every push to main that changes the app builds a signed APK and publishes it as a Release.
+# The app's Update button picks it up from there.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check the signing password
+        run: |
+          if [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::error::Add the SIGNING_PASSWORD secret (repo Settings > Secrets and variables > Actions), then re-run this job."
+            exit 1
+          fi
+          keytool -list -keystore signing/release.p12 -storepass "$SIGNING_PASSWORD" >/dev/null || { echo "::error::SIGNING_PASSWORD does not match the signing key."; exit 1; }
+      - name: Test against pretend devices
+        run: cd test && npm ci && node run.js
+      - name: Build
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -oP 'val appVersionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/release/app-release.apk HaasewaldRemote.apk
+          gh release create "v$V-build$GITHUB_RUN_NUMBER" HaasewaldRemote.apk --target "$GITHUB_SHA" --latest \
+            --title "Haasewald Remote $V (build $GITHUB_RUN_NUMBER)" \
+            --notes "Tap HaasewaldRemote.apk below, then Install. If the app is already installed, use its Update button instead."
