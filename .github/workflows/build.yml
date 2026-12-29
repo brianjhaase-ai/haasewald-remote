@@ -16,8 +16,6 @@ concurrency: release
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -29,12 +27,18 @@ jobs:
           node-version: "22"
       - uses: gradle/actions/setup-gradle@v4
       - name: Check the signing password
+        env:
+          RAW: ${{ secrets.SIGNING_PASSWORD }}
         run: |
-          if [ -z "$SIGNING_PASSWORD" ]; then
+          # Pasting often adds a space or line break; the real password has none.
+          P=$(printf %s "$RAW" | tr -d '[:space:]')
+          if [ -z "$P" ]; then
             echo "::error::Add the SIGNING_PASSWORD secret (repo Settings > Secrets and variables > Actions), then re-run this job."
             exit 1
           fi
-          keytool -list -keystore signing/release.p12 -storepass "$SIGNING_PASSWORD" >/dev/null || { echo "::error::SIGNING_PASSWORD does not match the signing key."; exit 1; }
+          echo "::add-mask::$P"
+          keytool -list -keystore signing/release.p12 -storepass "$P" >/dev/null || { echo "::error::SIGNING_PASSWORD does not match the signing key (${#P} characters saved, 40 expected)."; exit 1; }
+          echo "SIGNING_PASSWORD=$P" >> "$GITHUB_ENV"
       - name: Test against pretend devices
         run: cd test && npm ci && node run.js
       - name: Build
