@@ -62,28 +62,48 @@ final class Discovery {
     }
 
     private void probe(String ip) {
-        int[] ports = {3001, SonyBdp.CERS, SonyBdp.IRCC};
+        int[] ports = {3001, SonyBdp.CERS, SonyBdp.IRCC, 52323};
         for (int p : ports) {
             int k = knock(ip, p, 900);
             if (k < 0 && p == 3001) k = knock(ip, p, 900); // a dozing Wi-Fi gadget often misses the first knock
             if (k == 0) note(ip, "here");
             if (k != 1) continue;
             note(ip, "port " + p);
-            if (p == 3001) { if (isWebos(ip)) found.put(ip, "lg-webos"); else note(ip, "3001 is not an LG TV"); }
+            // Port 3001 is offered as an LG even if the check fails: pairing then says what went wrong.
+            if (p == 3001) { String bad = checkWebos(ip); if (bad != null) note(ip, "secure link failed: " + bad); found.put(ip, "lg-webos"); }
+            else if (p == 52323) { String who = describe(ip); note(ip, who); if (who.matches("(?i).*(BDP|UBP|Blu-?ray).*")) found.putIfAbsent(ip, "sony-bdp"); }
             else found.put(ip, "sony-bdp");
         }
     }
 
     /** Only port 3001 matters: newer LG updates close port 3000. */
-    private static boolean isWebos(String ip) {
+    private static String checkWebos(String ip) {
         try {
             WebSocket w = new WebSocket("wss://" + ip + ":3001/", null, new WebSocket.Listener() {
                 @Override public void onText(String t) {}
                 @Override public void onClosed() {}
             });
             w.close();
-            return true;
-        } catch (IOException | RuntimeException e) { return false; }
+            return null;
+        } catch (IOException | RuntimeException e) { return e.getClass().getSimpleName() + " " + e.getMessage(); }
+    }
+
+    /** Sony gear describes itself on port 52323: name and model. */
+    private static String describe(String ip) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("http://" + ip + ":52323/dmr.xml").openConnection(java.net.Proxy.NO_PROXY);
+            c.setConnectTimeout(1500);
+            c.setReadTimeout(3000);
+            try (java.io.InputStream in = c.getInputStream()) {
+                java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[4096];
+                for (int n; (n = in.read(b)) > 0 && o.size() < 65536; ) o.write(b, 0, n);
+                StringBuilder r = new StringBuilder("Sony");
+                Matcher m = Pattern.compile("<(?:friendlyName|modelName)>([^<]{1,60})<").matcher(o.toString("UTF-8"));
+                while (m.find()) r.append(' ').append(m.group(1));
+                return r.toString();
+            } finally { c.disconnect(); }
+        } catch (IOException e) { return "Sony?"; }
     }
 
     private static final Pattern SERVER = Pattern.compile("(?im)^server:\\s*(.{1,80})");
@@ -104,7 +124,7 @@ final class Discovery {
                 String ip = p.getAddress().getHostAddress();
                 Matcher m = SERVER.matcher(t);
                 note(ip, m.find() ? m.group(1).trim() : "answered search");
-                if (t.contains(SONY)) found.putIfAbsent(ip, "sony-bdp"); else if (t.contains(LG)) found.put(ip, "lg-webos");
+                if (t.contains(SONY)) found.putIfAbsent(ip, "sony-bdp"); else if (t.contains(LG) || t.toLowerCase().contains("webos")) found.put(ip, "lg-webos");
             }
         } catch (IOException ignored) { /* the address check still runs */ }
     }

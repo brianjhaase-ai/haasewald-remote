@@ -160,28 +160,41 @@ async function picker(id, what) {
   } catch (e) { wait.textContent = e.message; }
 }
 
+const nick = t => t === 'lg-webos' ? 'LG TV' : 'Blu-ray';
 function addDevice() {
   const mine = view;
-  page.append(head('Add a device', goHome));
-  const list = el('div'), scan = btn('Search again', find, 'wide');
-  page.append(list, scan);
+  page.append(head('Find my devices', goHome));
+  const note = el('p'), list = el('div'), after = el('div');
+  page.append(note, list, after);
   async function find() {
-    scan.disabled = true; list.replaceChildren(el('p', {}, 'Searching your Wi-Fi. This can take 30 seconds.'));
-    let r = { devices: [] }; try { r = await api('scan'); } catch (e) { toast(e.message); }
-    if (view !== mine) return;
-    scan.disabled = false; list.replaceChildren();
-    const fresh = r.devices.filter(f => !S.devices.some(d => d.ip === f.ip));
-    if (!fresh.length) list.append(el('p', {}, !r.phone ? 'This phone isn’t connected to Wi-Fi right now.'
-      : !r.others ? 'Nothing on your Wi-Fi answered, not even your router. A VPN on this phone or a guest network usually causes that.'
-      : `Saw ${r.others} other gadgets on your Wi-Fi, but no new LG TV or Sony player. Make sure they’re fully on, then search again.`));
-    if (r.report) list.append(btn('Send search report', () => Native.share(r.report), 'wide'));
-    for (const f of fresh) list.append(el('button', { cls: 'card', on: () => add(f.type, f.ip, f.type === 'lg-webos' ? 'LG TV' : 'Blu-ray') }, el('span', {}, LAYOUTS[f.type].kind, el('small', {}, f.ip)), '+'));
+    after.replaceChildren(); list.replaceChildren();
+    // Look up to three times by itself: gadgets on Wi-Fi often doze and miss the first try.
+    let r = null, fresh = [];
+    for (let n = 1; n <= 3 && !fresh.length; n++) {
+      note.textContent = n === 1 ? 'Looking for your TV and Blu-ray player. Keep both turned on.' : `Still looking (try ${n} of 3)…`;
+      try { r = await api('scan'); } catch (e) { note.textContent = e.message; break; }
+      if (view !== mine) return;
+      fresh = r.devices.filter(f => !S.devices.some(d => d.ip === f.ip));
+      if (!r.phone) break;
+    }
+    if (fresh.length) {
+      note.textContent = 'Found. Tap one to connect it.';
+      for (const f of fresh) list.append(el('button', { cls: 'card', on: () => add(f.type, f.ip, nick(f.type)) }, el('span', {}, LAYOUTS[f.type].kind, el('small', {}, 'Ready to connect')), 'Connect'));
+    } else if (r) {
+      note.textContent = !r.phone ? 'This phone isn’t connected to Wi-Fi right now.'
+        : !r.others ? 'Nothing on your Wi-Fi answered, not even your router. A VPN on this phone or a guest network usually causes that.'
+        : `Your phone can see ${r.others} gadgets, but none of them answered as the TV or the player.`;
+      list.append(el('pre', {}, r.report));
+    }
+    after.append(btn('Search again', find, 'wide'));
+    if (r && r.report) after.append(btn('Send this to Claude', () => Native.share(r.report), 'wide'));
+    after.append(btn('Advanced', () => show(byAddress, () => show(addDevice, goHome)), 'wide'));
   }
-  const type = el('select', {}, Object.entries(LAYOUTS).map(([k, l]) => el('option', { value: k }, l.kind)));
-  const ip = el('input', { inputMode: 'decimal', placeholder: '192.168.1.50' });
-  page.append(el('h2', {}, 'Or add it by address'), el('label', {}, 'Kind', type), el('label', {}, 'IP address (from the device’s network status screen)', ip),
-    btn('Add', () => add(type.value, ip.value, type.value === 'lg-webos' ? 'LG TV' : 'Blu-ray'), 'wide'));
   find();
+}
+function byAddress() {
+  const type = el('select', {}, Object.entries(LAYOUTS).map(([k, l]) => el('option', { value: k }, l.kind))), ip = el('input', { inputMode: 'decimal', placeholder: '192.168.1.50' });
+  page.append(head('Add by address', view.back), el('label', {}, 'Kind', type), el('label', {}, 'IP address', ip), btn('Add', () => add(type.value, ip.value, nick(type.value)), 'wide'));
 }
 async function add(type, ip, name) {
   try { const id = await api('add', { type, ip, name }); await refresh(); show(() => pair(id), goHome); } catch (e) { toast(e.message); }
@@ -190,17 +203,19 @@ async function add(type, ip, name) {
 function pair(id) {
   const d = dev(id), lg = d.type === 'lg-webos';
   page.append(head('Pair ' + d.name, goHome));
-  page.append(el('p', {}, lg ? 'Turn the TV on. After you tap Start, a message appears on the TV. Use the TV’s own remote to choose Accept.'
-    : 'On the player, open Setup > Network Settings and turn on Remote Start and Auto Home Network Access Permission. Then tap Start and look at the TV for a code.'));
+  page.append(el('p', {}, lg ? 'Turn the TV on. A message appears on the TV in a moment. Use the TV’s own remote to choose Accept.'
+    : 'On the player, open Setup > Network Settings and turn on Remote Start and Auto Home Network Access Permission. A code then appears on the TV. If it doesn’t, tap Try again.'));
   const done = async () => { await refresh(); toast('Paired.'); show(() => remote(id), goHome); };
   const box = el('div');
-  const b = btn('Start', () => busy(b, lg ? 'Waiting for Accept on the TV…' : 'Asking the player…', async () => {
+  const start = () => busy(b, lg ? 'Waiting for Accept on the TV…' : 'Asking the player…', async () => {
     if (await api('pairStart', { id }) === 'done') return done();
     const pin = el('input', { inputMode: 'numeric', autocomplete: 'off' });
     const go = btn('Finish', () => busy(go, 'Checking…', async () => { await api('pairFinish', { id, pin: pin.value }); await done(); }), 'main wide');
     box.replaceChildren(el('label', {}, 'Code shown on the TV', pin), go); pin.focus();
-  }), 'main wide');
+  });
+  const b = btn('Try again', start, 'main wide');
   page.append(b, box, btn('Edit or remove', () => show(() => edit(id), goHome), 'wide'));
+  if (!d.paired) start();
 }
 
 function movieSetup() {
@@ -252,5 +267,6 @@ function onUpdateProgress(p) { const b = document.getElementById('upd'); if (b) 
 (async () => {
   try { await refresh(); version = await api('version'); } catch (e) { toast(e.message); }
   goHome();
+  if (!S.devices.length) show(addDevice, goHome);
   try { update = await api('updateCheck', { auto: true }); if (update && view.fn === home) goHome(); } catch (e) { /* offline: the button in Settings explains */ }
 })();
