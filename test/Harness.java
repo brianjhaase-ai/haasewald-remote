@@ -10,7 +10,7 @@ public class Harness {
         Hub hub = new Hub(new Hub.Store() {
             public String load() { try { return f.exists() ? new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8") : ""; } catch (IOException e) { throw new RuntimeException(e); } }
             public void save(String j) { try { java.nio.file.Files.write(f.toPath(), j.getBytes("UTF-8")); } catch (IOException e) { throw new RuntimeException(e); } }
-        }, () -> "", new String(java.nio.file.Files.readAllBytes(new File(a[0]).toPath()), "UTF-8"));
+        }, () -> a.length > 2 ? a[2] : "", new String(java.nio.file.Files.readAllBytes(new File(a[0]).toPath()), "UTF-8"));
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, "UTF-8"));
         for (String l; (l = in.readLine()) != null; ) {
             Map<String, Object> m = Json.obj(Json.parse(l));

@@ -1,7 +1,7 @@
 // Pretend Sony player and LG TV, for testing without the real things.
 const http = require('http'), https = require('https'), { WebSocketServer } = require('ws'), selfsigned = require('selfsigned');
 exports.start = async () => {
-  const log = [], st = { forget: false, deny: false, muted: false };
+  const log = [], st = { blacklist: false, forget: false, deny: false, muted: false };
   const cers = http.createServer((q, s) => {
     const u = new URL(q.url, 'http://x');
     if (u.pathname === '/getSystemInformation') return s.end('<systemInformation><function name="WOL"><functionItem field="MAC" value="88-c9-e8-61-66-c5"/></function></systemInformation>');
@@ -19,18 +19,22 @@ exports.start = async () => {
       log.push('sony ' + /<IRCCCode>(.*?)</.exec(b)[1]); s.end('<ok/>');
     });
   });
-  const listen = (s, p) => new Promise(r => s.listen(p || 0, '127.0.0.1', () => r(s.address().port)));
+  const listen = (s, p, h) => new Promise(r => s.listen(p || 0, h || '127.0.0.1', () => r(s.address().port)));
   const ports = [await listen(ircc), await listen(cers)];
-  const tv = async (port) => {
+  const tv = async (port, host) => {
     const c = await selfsigned.generate([{ name: 'commonName', value: 'lg' }], { keySize: 2048 });
     const srv = https.createServer({ key: c.private, cert: c.cert }), wss = new WebSocketServer({ server: srv });
     wss.on('connection', (w, q) => {
       const P = srv.address().port;
       if (q.url === '/pointer') return w.on('message', m => log.push('lg ' + /name:(\w+)\n\n$/.exec(m)[1]));
-      let ok = false; w.ping();
+      let ok = false, info = false; w.ping();
       w.on('message', raw => {
         const m = JSON.parse(raw), rep = p => w.send(JSON.stringify({ type: 'response', id: m.id, payload: { returnValue: true, ...p } }));
+        if (m.type === 'hello') return w.send(JSON.stringify({ type: 'hello', id: m.id, payload: { deviceOS: 'webOS' } }));
+        if (m.uri === 'ssap://system/getSystemInfo') { info = true; return rep({ modelName: 'OLED65C4' }); }
         if (m.type === 'register') {
+          if (!info) return w.send(JSON.stringify({ type: 'error', id: m.id, error: '403 too early' }));
+          if (st.blacklist && (m.payload.manifest.signatures || m.payload.manifest.signed || !m.payload.manifest.permissions.includes('CONTROL_MOUSE_AND_KEYBOARD'))) return w.send(JSON.stringify({ type: 'error', id: m.id, error: '403 Pairing rejected: blacklisted certificate detected' }));
           if (m.payload['client-key'] === 'KEY') { ok = true; return w.send(JSON.stringify({ type: 'registered', id: m.id, payload: { 'client-key': 'KEY' } })); }
           rep({ pairingType: 'PROMPT' });
           return setTimeout(() => { if (st.deny) return w.send(JSON.stringify({ type: 'error', id: m.id, error: '403 User denied access' })); ok = true; w.send(JSON.stringify({ type: 'registered', id: m.id, payload: { 'client-key': 'KEY' } })); }, 200);
@@ -46,8 +50,8 @@ exports.start = async () => {
         rep({});
       });
     });
-    const p = await listen(srv, port);
+    const p = await listen(srv, port, host);
     return { port: p, drop: () => wss.clients.forEach(c => c.terminate()), stop: () => new Promise(r => { wss.clients.forEach(c => c.terminate()); srv.close(r); }) };
   };
-  return { log, st, ports, tv };
+  return { log, st, ports, tv, sonyAt: async h => { await listen(http.createServer(cers.listeners('request')[0]), 50002, h); await listen(http.createServer(ircc.listeners('request')[0]), 50001, h); } };
 };

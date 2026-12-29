@@ -4,7 +4,14 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.Intent;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
@@ -22,9 +29,6 @@ import com.haasewald.remote.core.Net;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.InetAddress;
-import java.net.NetworkInterface;
-import java.util.Collections;
 
 public class MainActivity extends Activity {
     static final String PREFS = "remote", STATE = "state";
@@ -46,7 +50,7 @@ public class MainActivity extends Activity {
         });
         setContentView(root);
         try {
-            if (hub == null) hub = makeHub(getApplicationContext());
+            if (hub == null) { hub = makeHub(getApplicationContext()); followWifi(getApplicationContext()); }
         } catch (Exception e) {
             // Leave the saved data alone so an update can still rescue it.
             TextView t = new TextView(this);
@@ -78,23 +82,31 @@ public class MainActivity extends Activity {
         return new Hub(new Hub.Store() {
             @Override public String load() { return p.getString(STATE, ""); }
             @Override public void save(String json) { p.edit().putString(STATE, json).commit(); }
-        }, MainActivity::wifiIp, o.toString("UTF-8"));
+        }, () -> wifiIp(c), o.toString("UTF-8"));
     }
 
-    private static String wifiIp() {
-        String any = "";
-        try {
-            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!n.isUp() || n.isLoopback()) continue;
-                for (InetAddress a : Collections.list(n.getInetAddresses())) {
-                    String ip = a.getHostAddress();
-                    if (!Net.isPrivateIp(ip)) continue;
-                    if (n.getName().startsWith("wlan")) return ip;
-                    any = ip;
-                }
+    /** Asks Android which network is the Wi-Fi, and makes the app use it even if mobile data is preferred. */
+    private static String wifiIp(Context c) {
+        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        for (Network n : cm.getAllNetworks()) {
+            NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+            LinkProperties lp = cm.getLinkProperties(n);
+            if (nc == null || lp == null || nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                || !(nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) continue;
+            for (LinkAddress a : lp.getLinkAddresses()) {
+                String ip = a.getAddress().getHostAddress();
+                if (Net.isPrivateIp(ip)) return ip + "/" + a.getPrefixLength();
             }
-        } catch (IOException ignored) { }
-        return any;
+        }
+        return "";
+    }
+
+    private static void followWifi(Context c) {
+        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network n) { cm.bindProcessToNetwork(n); }
+            @Override public void onLost(Network n) { if (n.equals(cm.getBoundNetworkForProcess())) cm.bindProcessToNetwork(null); }
+        });
     }
 
     private void js(String code) {
@@ -117,6 +129,9 @@ public class MainActivity extends Activity {
         }
         /** True while a remote is on screen, so the phone's side buttons change the TV's volume. */
         @JavascriptInterface public void volumeKeys(boolean on) { volumeKeys = on; }
+        @JavascriptInterface public void share(String text) {
+            runOnUiThread(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Send report")));
+        }
         @JavascriptInterface public void leave() { runOnUiThread(() -> moveTaskToBack(true)); }
     }
 

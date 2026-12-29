@@ -1,6 +1,6 @@
 plugins { id("com.android.application") }
 
-val appVersionName = "1.0.0"
+val appVersionName = "1.0.1"
 
 android {
     namespace = "com.haasewald.remote"

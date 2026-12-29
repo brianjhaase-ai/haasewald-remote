@@ -166,12 +166,15 @@ function addDevice() {
   const list = el('div'), scan = btn('Search again', find, 'wide');
   page.append(list, scan);
   async function find() {
-    scan.disabled = true; list.replaceChildren(el('p', {}, 'Searching your Wi-Fi. This takes up to 20 seconds.'));
-    let found = []; try { found = await api('scan'); } catch (e) { toast(e.message); }
+    scan.disabled = true; list.replaceChildren(el('p', {}, 'Searching your Wi-Fi. This can take 30 seconds.'));
+    let r = { devices: [] }; try { r = await api('scan'); } catch (e) { toast(e.message); }
     if (view !== mine) return;
     scan.disabled = false; list.replaceChildren();
-    const fresh = found.filter(f => !S.devices.some(d => d.ip === f.ip));
-    if (!fresh.length) list.append(el('p', {}, 'Nothing new found. Check that the device is on and on the same Wi-Fi. For the Sony player, also turn on Remote Start (Setup > Network Settings).'));
+    const fresh = r.devices.filter(f => !S.devices.some(d => d.ip === f.ip));
+    if (!fresh.length) list.append(el('p', {}, !r.phone ? 'This phone isn’t connected to Wi-Fi right now.'
+      : !r.others ? 'Nothing on your Wi-Fi answered, not even your router. A VPN on this phone or a guest network usually causes that.'
+      : `Saw ${r.others} other gadgets on your Wi-Fi, but no new LG TV or Sony player. Make sure they’re fully on, then search again.`));
+    if (r.report) list.append(btn('Send search report', () => Native.share(r.report), 'wide'));
     for (const f of fresh) list.append(el('button', { cls: 'card', on: () => add(f.type, f.ip, f.type === 'lg-webos' ? 'LG TV' : 'Blu-ray') }, el('span', {}, LAYOUTS[f.type].kind, el('small', {}, f.ip)), '+'));
   }
   const type = el('select', {}, Object.entries(LAYOUTS).map(([k, l]) => el('option', { value: k }, l.kind)));

@@ -13,7 +13,7 @@ import java.util.concurrent.Future;
 public final class Hub {
     public interface Store { String load(); void save(String json); }
     public interface Reply { void send(String json); }
-    public interface Phone { String wifiIp(); }
+    public interface Phone { /** Such as "192.168.1.20/24", or "". */ String wifiIp(); }
 
     private final Store store;
     private final Phone phone;
@@ -64,7 +64,7 @@ public final class Hub {
             Map<String, Object> r;
             try { r = Json.map("ok", true, "value", run(method, a)); }
             catch (RemoteException e) { r = fail(e.getMessage()); r.put("pair", e.needsPairing); }
-            catch (IOException e) { r = fail("Can’t reach it. Check that it’s on and that your phone is on the same Wi-Fi."); r.put("offline", true); }
+            catch (IOException e) { r = fail("Can’t reach it. Check that it’s on. (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")"); r.put("offline", true); }
             catch (Exception e) { r = fail("Something went wrong: " + e.getClass().getSimpleName()); }
             reply.send(Json.write(r));
         });

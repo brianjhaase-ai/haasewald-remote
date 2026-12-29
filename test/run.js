@@ -3,7 +3,7 @@ const root = path.join(__dirname, '..'), tmp = fs.mkdtempSync(path.join(os.tmpdi
 const core = path.join(root, 'app/src/main/java/com/haasewald/remote/core');
 execFileSync('javac', ['--release', '17', '-encoding', 'UTF-8', '-d', tmp, ...fs.readdirSync(core).map(f => path.join(core, f)), path.join(__dirname, 'Harness.java')], { stdio: ['ignore', 'ignore', 'inherit'] });
 function app() {
-  const p = spawn('java', ['-cp', tmp, 'Harness', path.join(root, 'app/src/main/assets/lg_pairing.json'), save], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const p = spawn('java', ['-cp', tmp, 'Harness', path.join(root, 'app/src/main/assets/lg_pairing.json'), save, '127.0.0.9/24'], { stdio: ['pipe', 'pipe', 'inherit'] });
   let n = 0; const w = {};
   readline.createInterface({ input: p.stdout }).on('line', l => { const m = JSON.parse(l); w[m.n](m.r); });
   const raw = (method, args = {}, extra = {}) => new Promise(r => { w[++n] = r; p.stdin.write(JSON.stringify({ n, method, args, ...extra }) + '\n'); });
@@ -33,6 +33,14 @@ if (require.main === module) (async () => {
     pre.st.deny = true; assert(!(await a.raw('pairStart', { id: l })).ok);
     pre.st.deny = false; assert.equal(await a.api('pairStart', { id: l }), 'done');
     assert.equal((await a.api('state')).devices[1].mac, 'aa:bb:cc:00:11:22,aa:bb:cc:00:11:23');
+  });
+  await t('LG with the 2026 update that rejects the old certificate', async () => {
+    pre.st.blacklist = true; await a.api('pairStart', { id: l }); await a.api('press', { id: l, key: 'UP' }); tv.drop(); await a.api('press', { id: l, key: 'VolumeUp' });
+    pre.st.deny = true; const r = await a.raw('pairStart', { id: l }); assert(/denied/.test(r.error), r.error); pre.st.deny = false; await a.api('pairStart', { id: l });
+  });
+  await t('search finds an LG with only port 3001 open, and the Sony', async () => {
+    await pre.tv(3001, '127.0.0.40'); await pre.sonyAt('127.0.0.41'); const r = await a.api('scan');
+    assert.deepEqual(r.devices, [{ ip: '127.0.0.40', type: 'lg-webos' }, { ip: '127.0.0.41', type: 'sony-bdp' }]); assert(r.others > 200, r.report);
   });
   await t('LG buttons, volume, mute both ways', async () => {
     L.length = 0;
